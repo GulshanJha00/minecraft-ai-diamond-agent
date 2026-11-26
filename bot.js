@@ -489,62 +489,80 @@ if (requiredTier[name]) {
 // ==========================================
 
 async function findNearbyPlacementSurface() {
+  // Place on the SIDE of a solid block, not on top of the block
+  // the bot may currently be standing on. This avoids trying to
+  // place a table inside the bot's own hitbox.
+  const faceOptions = [
+    { face: new Vec3(1, 0, 0), targetOffset: new Vec3(1, 0, 0) },
+    { face: new Vec3(-1, 0, 0), targetOffset: new Vec3(-1, 0, 0) },
+    { face: new Vec3(0, 0, 1), targetOffset: new Vec3(0, 0, 1) },
+    { face: new Vec3(0, 0, -1), targetOffset: new Vec3(0, 0, -1) },
+    { face: new Vec3(0, 1, 0), targetOffset: new Vec3(0, 1, 0) }
+  ];
+
   const positions = bot.findBlocks({
     matching: block => block.boundingBox === "block",
-    maxDistance: 24,
-    count: 150
+    maxDistance: 16,
+    count: 200
   });
 
   const candidates = positions
     .map(pos => bot.blockAt(pos))
-    .filter(reference => {
-      if (!reference || reference.boundingBox !== "block") return false;
-      if (["lava", "water", "fire", "cactus"].includes(reference.name)) return false;
-
-      const above = bot.blockAt(reference.position.offset(0, 1, 0));
-      return above && above.name === "air";
-    })
+    .filter(block => block && block.boundingBox === "block")
     .sort((a, b) =>
       bot.entity.position.distanceTo(a.position) -
       bot.entity.position.distanceTo(b.position)
     );
 
-  if (!candidates.length) {
-    throw new Error("No solid block with free space above it found nearby.");
-  }
-
   for (const candidate of candidates) {
-    try {
-      // Move beside the surface first; this also handles being stuck in a tree.
-      if (bot.entity.position.distanceTo(candidate.position) > 4.2) {
-        await goNear(
-          new Vec3(
-            candidate.position.x,
-            candidate.position.y + 1,
-            candidate.position.z
-          ),
-          1
-        );
+    for (const option of faceOptions) {
+      const targetPos = candidate.position.plus(option.targetOffset);
+      const targetBlock = bot.blockAt(targetPos);
+
+      if (!targetBlock || !["air", "cave_air", "void_air"].includes(targetBlock.name)) {
+        continue;
       }
 
-      const reference = bot.blockAt(candidate.position);
-      const above = bot.blockAt(candidate.position.offset(0, 1, 0));
+      // Do not place into the player's current occupied space.
+      const playerPos = bot.entity.position;
+      const dx = Math.abs((targetPos.x + 0.5) - playerPos.x);
+      const dy = Math.abs((targetPos.y + 0.5) - playerPos.y);
+      const dz = Math.abs((targetPos.z + 0.5) - playerPos.z);
+      if (dx < 0.8 && dy < 1.8 && dz < 0.8) continue;
 
-      if (
-        reference &&
-        reference.boundingBox === "block" &&
-        above &&
-        above.name === "air" &&
-        bot.entity.position.distanceTo(reference.position) <= 4.5
-      ) {
-        return reference;
+      try {
+        // Stand close enough to interact with the reference block,
+        // but do not stand in the target placement block.
+        if (bot.entity.position.distanceTo(candidate.position) > 4.2) {
+          await goNear(candidate.position, 3);
+        }
+
+        const freshReference = bot.blockAt(candidate.position);
+        const freshTarget = bot.blockAt(targetPos);
+
+        if (
+          !freshReference ||
+          freshReference.boundingBox !== "block" ||
+          !freshTarget ||
+          !["air", "cave_air", "void_air"].includes(freshTarget.name)
+        ) {
+          continue;
+        }
+
+        const freshPlayerPos = bot.entity.position;
+        const fx = Math.abs((targetPos.x + 0.5) - freshPlayerPos.x);
+        const fy = Math.abs((targetPos.y + 0.5) - freshPlayerPos.y);
+        const fz = Math.abs((targetPos.z + 0.5) - freshPlayerPos.z);
+        if (fx < 0.8 && fy < 1.8 && fz < 0.8) continue;
+
+        return { reference: freshReference, face: option.face };
+      } catch {
+        // Try another candidate/face if this one cannot be reached.
       }
-    } catch (error) {
-      // Try the next reachable surface.
     }
   }
 
-  throw new Error("Could not reach a safe block-placement surface.");
+  throw new Error("No reachable, unoccupied placement position found.");
 }
 
 // ==========================================
@@ -584,9 +602,9 @@ async function ensureFurnace() {
     );
   }
 
-  const reference = await findNearbyPlacementSurface();
+  const placement = await findNearbyPlacementSurface();
   await bot.equip(furnaceItem, "hand");
-  await bot.placeBlock(reference, new Vec3(0, 1, 0));
+  await bot.placeBlock(placement.reference, placement.face);
   await bot.waitForTicks(3);
 
   furnace = bot.findBlock({
@@ -770,10 +788,10 @@ async function ensureCraftingTable() {
     throw new Error("Crafting table not available in inventory");
   }
 
-  const reference = await findNearbyPlacementSurface();
+  const placement = await findNearbyPlacementSurface();
 
   await bot.equip(tableItem, "hand");
-  await bot.placeBlock(reference, new Vec3(0, 1, 0));
+  await bot.placeBlock(placement.reference, placement.face);
   await bot.waitForTicks(3);
 
   table = bot.findBlock({
