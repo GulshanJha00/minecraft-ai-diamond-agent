@@ -8,11 +8,11 @@
   },
   "dependencies": {
     "dotenv": "^16.6.1",
-    "groq-sdk": "^1.6.0",
     "minecraft-data": "^3.119.0",
     "mineflayer": "^4.39.0",
     "mineflayer-pathfinder": "^2.4.5",
     "openai": "^4.86.1",
-    "vec3": "^0.1.10"
+    "vec3": "^0.1.10",
+    "@google/genai": "^3.6.1"
   }
 }
