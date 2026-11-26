@@ -508,7 +508,13 @@ async function findNearbyPlacementSurface() {
 
   const candidates = positions
     .map(pos => bot.blockAt(pos))
-    .filter(block => block && block.boundingBox === "block")
+    .filter(block =>
+      block &&
+      block.boundingBox === "block" &&
+      // Avoid placing tables on ceilings or high ledges.
+      // Keep the support block close to the bot's current height.
+      Math.abs(block.position.y - Math.floor(bot.entity.position.y)) <= 2
+    )
     .sort((a, b) =>
       bot.entity.position.distanceTo(a.position) -
       bot.entity.position.distanceTo(b.position)
@@ -773,12 +779,28 @@ async function smeltItem(itemName = "raw_iron", count = 1) {
 async function ensureCraftingTable() {
   const tableId = mcData.blocksByName.crafting_table.id;
 
+  // A table may already be placed but outside interaction range.
   let table = bot.findBlock({
     matching: tableId,
-    maxDistance: 6
+    maxDistance: 16
   });
 
-  if (table) return table;
+  if (table) {
+    if (bot.entity.position.distanceTo(table.position) > 4.2) {
+      await goNear(table.position, 2);
+    }
+
+    table = bot.blockAt(table.position);
+    if (
+      table &&
+      table.name === "crafting_table" &&
+      bot.entity.position.distanceTo(table.position) <= 4.5
+    ) {
+      return table;
+    }
+
+    throw new Error("Crafting table exists but is not reachable. Move closer before crafting.");
+  }
 
   const tableItem = bot.inventory.items().find(
     item => item.name === "crafting_table"
@@ -792,16 +814,32 @@ async function ensureCraftingTable() {
 
   await bot.equip(tableItem, "hand");
   await bot.placeBlock(placement.reference, placement.face);
-  await bot.waitForTicks(3);
+  await bot.waitForTicks(5);
 
   table = bot.findBlock({
     matching: tableId,
-    maxDistance: 6
+    maxDistance: 8
   });
 
-  if (table) return table;
+  if (!table) {
+    throw new Error("Crafting table placement failed: no table block appeared.");
+  }
 
-  throw new Error("Crafting table placement did not produce a crafting-table block.");
+  if (bot.entity.position.distanceTo(table.position) > 4.2) {
+    await goNear(table.position, 2);
+  }
+
+  table = bot.blockAt(table.position);
+  if (
+    !table ||
+    table.name !== "crafting_table" ||
+    bot.entity.position.distanceTo(table.position) > 4.5
+  ) {
+    throw new Error("Crafting table was placed but is still out of interaction range.");
+  }
+
+  console.log("[CRAFTING] Table placed within reach at", table.position);
+  return table;
 }
 
 
@@ -819,6 +857,20 @@ async function craftItem(itemName) {
   // If unavailable, try using a crafting table.
   if (!recipes.length) {
     table = await ensureCraftingTable();
+
+    // Mineflayer must be close enough to open/use the crafting table.
+    if (bot.entity.position.distanceTo(table.position) > 4.2) {
+      await goNear(table.position, 2);
+    }
+
+    table = bot.blockAt(table.position);
+    if (!table || table.name !== "crafting_table") {
+      throw new Error("Crafting table disappeared before crafting.");
+    }
+
+    if (bot.entity.position.distanceTo(table.position) > 4.5) {
+      throw new Error("Crafting table is still out of reach.");
+    }
 
     recipes = bot.recipesFor(item.id, null, 1, table);
   }
