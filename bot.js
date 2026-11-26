@@ -129,6 +129,8 @@ AVAILABLE ACTIONS:
 
 Choose exactly ONE action per turn.
 
+Do not choose "stop" merely because you are temporarily stuck. The main program stops automatically after a diamond is collected. Keep working toward the mission, recover from failed actions, and never claim an item exists unless it appears in inventory.
+
 Return ONLY valid JSON:
 
 {
@@ -149,9 +151,12 @@ Follow this sequence:
 PHASE 1 - WOOD:
 - If you have logs, craft oak_planks.
 - Craft a crafting_table using 4 planks.
-- Craft sticks using 2 planks.
-- Place the crafting table if necessary.
-- Craft a wooden_pickaxe.
+- Craft exactly 3 or more oak_planks for a wooden pickaxe, plus 2 planks for sticks.
+- The correct item name for sticks is "stick" (singular), never "sticks".
+- Craft a crafting_table from 4 planks.
+- The bot's craft action automatically places the crafting table on a nearby solid block if one is not already placed.
+- Craft 4 sticks if needed, then craft a wooden_pickaxe.
+- If crafting fails, read the error and inventory, then fix the missing prerequisite. Do not repeat the same failed action.
 
 PHASE 2 - STONE:
 - Only after obtaining a wooden_pickaxe, mine stone.
@@ -292,7 +297,7 @@ async function goNear(position, range = 2) {
     range
   );
 
-  const movement = waitForGoal(15000);
+  const movement = waitForGoal(30000);
 
   bot.pathfinder.setGoal(goal);
 
@@ -457,6 +462,69 @@ if (requiredTier[name]) {
 
 
 // ==========================================
+// SAFE BLOCK PLACEMENT
+// ==========================================
+
+async function findNearbyPlacementSurface() {
+  const positions = bot.findBlocks({
+    matching: block => block.boundingBox === "block",
+    maxDistance: 24,
+    count: 150
+  });
+
+  const candidates = positions
+    .map(pos => bot.blockAt(pos))
+    .filter(reference => {
+      if (!reference || reference.boundingBox !== "block") return false;
+      if (["lava", "water", "fire", "cactus"].includes(reference.name)) return false;
+
+      const above = bot.blockAt(reference.position.offset(0, 1, 0));
+      return above && above.name === "air";
+    })
+    .sort((a, b) =>
+      bot.entity.position.distanceTo(a.position) -
+      bot.entity.position.distanceTo(b.position)
+    );
+
+  if (!candidates.length) {
+    throw new Error("No solid block with free space above it found nearby.");
+  }
+
+  for (const candidate of candidates) {
+    try {
+      // Move beside the surface first; this also handles being stuck in a tree.
+      if (bot.entity.position.distanceTo(candidate.position) > 4.2) {
+        await goNear(
+          new Vec3(
+            candidate.position.x,
+            candidate.position.y + 1,
+            candidate.position.z
+          ),
+          1
+        );
+      }
+
+      const reference = bot.blockAt(candidate.position);
+      const above = bot.blockAt(candidate.position.offset(0, 1, 0));
+
+      if (
+        reference &&
+        reference.boundingBox === "block" &&
+        above &&
+        above.name === "air" &&
+        bot.entity.position.distanceTo(reference.position) <= 4.5
+      ) {
+        return reference;
+      }
+    } catch (error) {
+      // Try the next reachable surface.
+    }
+  }
+
+  throw new Error("Could not reach a safe block-placement surface.");
+}
+
+// ==========================================
 // FURNACE MANAGEMENT
 // ==========================================
 
@@ -493,48 +561,22 @@ async function ensureFurnace() {
     );
   }
 
-  const p = bot.entity.position.floored();
+  const reference = await findNearbyPlacementSurface();
+  await bot.equip(furnaceItem, "hand");
+  await bot.placeBlock(reference, new Vec3(0, 1, 0));
+  await bot.waitForTicks(3);
 
-  const candidates = [
-    new Vec3(p.x, p.y - 1, p.z),
-    new Vec3(p.x + 1, p.y - 1, p.z),
-    new Vec3(p.x - 1, p.y - 1, p.z),
-    new Vec3(p.x, p.y - 1, p.z + 1),
-    new Vec3(p.x, p.y - 1, p.z - 1)
-  ];
+  furnace = bot.findBlock({
+    matching: furnaceId,
+    maxDistance: 6
+  });
 
-  for (const pos of candidates) {
-    const reference = bot.blockAt(pos);
-    const target = bot.blockAt(pos.offset(0, 1, 0));
-
-    if (
-      reference &&
-      reference.boundingBox === "block" &&
-      target &&
-      target.name === "air"
-    ) {
-      await bot.equip(furnaceItem, "hand");
-
-      await bot.placeBlock(
-        reference,
-        new Vec3(0, 1, 0)
-      );
-
-      await bot.waitForTicks(3);
-
-      furnace = bot.findBlock({
-        matching: furnaceId,
-        maxDistance: 6
-      });
-
-      if (furnace) {
-        console.log("[FURNACE] Furnace placed successfully.");
-        return furnace;
-      }
-    }
+  if (furnace) {
+    console.log("[FURNACE] Furnace placed successfully.");
+    return furnace;
   }
 
-  throw new Error("Could not find a suitable place for furnace.");
+  throw new Error("Furnace placement did not produce a furnace block.");
 }
 
 
@@ -705,40 +747,20 @@ async function ensureCraftingTable() {
     throw new Error("Crafting table not available in inventory");
   }
 
-  const p = bot.entity.position.floored();
+  const reference = await findNearbyPlacementSurface();
 
-  // Find a solid block beneath or beside the player.
-  const candidates = [
-    new Vec3(p.x, p.y - 1, p.z),
-    new Vec3(p.x + 1, p.y - 1, p.z),
-    new Vec3(p.x - 1, p.y - 1, p.z),
-    new Vec3(p.x, p.y - 1, p.z + 1),
-    new Vec3(p.x, p.y - 1, p.z - 1)
-  ];
+  await bot.equip(tableItem, "hand");
+  await bot.placeBlock(reference, new Vec3(0, 1, 0));
+  await bot.waitForTicks(3);
 
-  for (const pos of candidates) {
-    const reference = bot.blockAt(pos);
-    const target = bot.blockAt(pos.offset(0, 1, 0));
+  table = bot.findBlock({
+    matching: tableId,
+    maxDistance: 6
+  });
 
-    if (
-      reference &&
-      reference.boundingBox === "block" &&
-      target &&
-      target.name === "air"
-    ) {
-      await bot.equip(tableItem, "hand");
-      await bot.placeBlock(reference, new Vec3(0, 1, 0));
+  if (table) return table;
 
-      table = bot.findBlock({
-        matching: tableId,
-        maxDistance: 6
-      });
-
-      if (table) return table;
-    }
-  }
-
-  throw new Error("Could not find a suitable place for crafting table");
+  throw new Error("Crafting table placement did not produce a crafting-table block.");
 }
 
 
@@ -807,7 +829,7 @@ async function explore(distance = 12) {
     new GoalNear(x, Math.floor(p.y), z, 2)
   );
 
-  await waitForGoal(18000);
+  await waitForGoal(30000);
 
   return `Explored toward ${x}, ${Math.floor(p.y)}, ${z}`;
 }
