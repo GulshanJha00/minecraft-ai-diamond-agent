@@ -593,8 +593,6 @@ async function ensureFurnace() {
 
   // Automatically craft one if missing.
   if (!furnaceItem) {
-    console.log("[FURNACE] No furnace found. Crafting one...");
-
     await craftItem("furnace");
 
     furnaceItem = bot.inventory.items().find(
@@ -619,7 +617,6 @@ async function ensureFurnace() {
   });
 
   if (furnace) {
-    console.log("[FURNACE] Furnace placed successfully.");
     return furnace;
   }
 
@@ -716,10 +713,6 @@ async function smeltItem(itemName = "raw_iron", count = 1) {
       );
     }
 
-    console.log(
-      `[SMELTING] Using ${selectedFuel.count} ${selectedFuel.item.name}`
-    );
-
     // Add fuel and raw iron.
     await furnace.putFuel(
       selectedFuel.item.type,
@@ -730,8 +723,6 @@ async function smeltItem(itemName = "raw_iron", count = 1) {
       inputItem.id,
       count
     );
-
-    console.log(`[SMELTING] Smelting ${count} ${itemName}...`);
 
     // Wait for the requested output.
     const maxWaitTicks = count * 240;
@@ -760,8 +751,6 @@ async function smeltItem(itemName = "raw_iron", count = 1) {
     await furnace.takeOutput();
 
     await bot.waitForTicks(3);
-
-    console.log("[SMELTING] Iron ingots collected.");
 
     return `Successfully smelted ${count} ${itemName} into ${outputName}.`;
 
@@ -838,7 +827,6 @@ async function ensureCraftingTable() {
     throw new Error("Crafting table was placed but is still out of interaction range.");
   }
 
-  console.log("[CRAFTING] Table placed within reach at", table.position);
   return table;
 }
 
@@ -887,9 +875,6 @@ async function craftItem(itemName) {
   // Place it immediately instead of leaving it unused in inventory.
   if (itemName === "crafting_table") {
     const placedTable = await ensureCraftingTable();
-    console.log(
-      `[CRAFTING] Crafting table placed at ${placedTable.position}`
-    );
     return "Successfully crafted and placed crafting_table";
   }
 
@@ -1209,7 +1194,7 @@ async function askAI(observation) {
       messages
     });
   } catch (error) {
-    console.log("JSON mode failed. Retrying without JSON mode...");
+    console.warn("[AI WARNING] JSON response mode unavailable; retrying normally.");
 
     response = await groq.chat.completions.create({
       model: config.model,
@@ -1257,39 +1242,43 @@ bot.once("spawn", async () => {
 
   bot.pathfinder.setMovements(movements);
 
-  console.log("--------------------------------");
-  console.log(`Connected: Minecraft ${bot.version}`);
-  console.log(`Username: ${bot.username}`);
-  console.log(`AI Model: ${config.model}`);
-  console.log("Mission: Find and collect diamonds");
-  console.log("--------------------------------");
+  console.log(`[START] Connected to Minecraft ${bot.version} as ${bot.username} | Model: ${config.model} | Mission: Find diamonds`);
 
   while (!stopped && step < config.maxSteps) {
     step++;
 
     try {
       if (bot.health <= 0) {
-        console.log("Bot is dead. Waiting for respawn...");
+        console.warn("[STATUS] Bot died; waiting for respawn.");
         await new Promise(resolve => bot.once("spawn", resolve));
         continue;
       }
 
       const observation = getObservation();
 
-      console.log(`\n========== STEP ${step} ==========`);
+      const nearbySummary = observation.nearbyBlocks
+        .slice()
+        .sort((a, b) => a.distance - b.distance)
+        .slice(0, 8)
+        .map(({ name, position, distance }) => ({ name, position, distance }));
+      const hostileSummary = observation.nearbyEntities
+        .filter(entity => [
+          "zombie", "skeleton", "creeper", "spider", "cave_spider",
+          "witch", "enderman", "husk", "drowned", "pillager", "silverfish"
+        ].includes(entity.name));
 
-      console.log("Position:", observation.position);
-      console.log("Health:", observation.health);
-      console.log("Food:", observation.food);
-      console.log("Inventory:", observation.inventory);
-      console.log("Nearby blocks:", observation.nearbyBlocks);
-      console.log("Nearby entities:", observation.nearbyEntities);
+      console.log(`\n[STEP ${step}] ${JSON.stringify({
+        position: observation.position,
+        health: observation.health,
+        food: observation.food,
+        inventory: observation.inventory,
+        nearbyBlocks: nearbySummary,
+        nearbyHostiles: hostileSummary
+      })}`);
 
       const decision = await askAI(observation);
 
-      console.log("\n[AI REASON]", decision.reason);
-      console.log("[AI ACTION]", decision.action);
-      console.log("[AI ARGS]", decision.args);
+      console.log(`[AI] ${decision.action} ${JSON.stringify(decision.args)} | ${decision.reason || "No reason provided"}`);
 
       const result = await execute(
         decision.action,
@@ -1298,7 +1287,7 @@ bot.once("spawn", async () => {
 
       lastAction = `${decision.action}: ${result}`;
 
-      console.log("[RESULT]", result);
+      console.log(`[RESULT] ${result}`);
 
       const diamondCount = bot.inventory.items()
         .filter(item => item.name === "diamond")
@@ -1327,7 +1316,7 @@ bot.once("spawn", async () => {
   }
 
   if (step >= config.maxSteps && !stopped) {
-    console.log("Maximum steps reached. Mission incomplete.");
+    console.log("[STOP] Maximum steps reached; no diamond collected.");
   }
 });
 
@@ -1337,16 +1326,16 @@ bot.once("spawn", async () => {
 
 bot.on("health", () => {
   if (bot.health <= 6) {
-    console.log("WARNING: Low health!");
+    console.warn(`[WARNING] Low health: ${bot.health}`);
   }
 });
 
 bot.on("death", () => {
-  console.log("Bot died!");
+  console.warn("[STATUS] Bot died.");
 });
 
 bot.on("kicked", reason => {
-  console.log("Kicked:", reason);
+  console.error("[KICKED]", reason);
 });
 
 bot.on("error", error => {
@@ -1354,12 +1343,12 @@ bot.on("error", error => {
 });
 
 bot.on("end", () => {
-  console.log("Disconnected from Minecraft.");
+  console.log("[DISCONNECTED] Minecraft connection closed.");
   process.exit(0);
 });
 
 process.on("SIGINT", () => {
-  console.log("Stopping bot...");
+  console.log("[STOP] Shutdown requested.");
   stopped = true;
   bot.quit();
 });
