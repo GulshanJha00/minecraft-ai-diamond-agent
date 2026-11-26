@@ -69,7 +69,9 @@ You are not allowed to ask the human for help.
 
 IMPORTANT STRATEGY:
 
-1. Collect wood from trees.
+1. Collect wood from trees. Use the exact log names shown in nearbyBlocks.
+   Any tree log is acceptable: oak_log, birch_log, spruce_log, jungle_log,
+   acacia_log, or dark_oak_log. Do not insist on oak if another log is visible.
 2. Craft planks and a crafting table.
 3. Craft sticks and a wooden pickaxe.
 4. Mine stone.
@@ -90,6 +92,8 @@ SAFETY:
 - Eat when hunger is low.
 - Do not repeat failed actions indefinitely.
 - Use available inventory information.
+- Inspect nearbyBlocks before exploring. If any tree log is listed, mine the
+  closest listed log using its exact block name instead of exploring.
 - Never invent blocks or coordinates.
 
 AVAILABLE ACTIONS:
@@ -380,26 +384,47 @@ async function equipBestTool(block) {
 // ==========================================
 
 async function mineBlock(name) {
+  const logNames = [
+    "oak_log",
+    "birch_log",
+    "spruce_log",
+    "jungle_log",
+    "acacia_log",
+    "dark_oak_log"
+  ];
+
+  let targetName = name;
+  let target = null;
+
   const id = mcData.blocksByName[name]?.id;
 
-  if (id === undefined) {
-    throw new Error(`Unknown block: ${name}`);
+  if (id !== undefined) {
+    target = bot.findBlock({
+      matching: id,
+      maxDistance: 32
+    });
   }
 
-  const target = bot.findBlock({
-    matching: id,
-    maxDistance: 32
-  });
+  // If the requested log type is not nearby, automatically choose
+  // the closest available log from any supported tree type.
+  if (!target && logNames.includes(name)) {
+    target = bot.findBlock({
+      matching: block => logNames.includes(block.name),
+      maxDistance: 32
+    });
+
+    if (target) targetName = target.name;
+  }
 
   if (!target) {
-    throw new Error(`No ${name} found nearby`);
+    throw new Error(`No ${name} (or alternate tree log) found within 32 blocks`);
   }
 
   await goNear(target.position, 2);
 
   const current = bot.blockAt(target.position);
 
-  if (!current || current.name !== name) {
+  if (!current || current.name !== targetName) {
     throw new Error("Target block is no longer available");
   }
 
@@ -1179,6 +1204,8 @@ bot.once("spawn", async () => {
       console.log("Health:", observation.health);
       console.log("Food:", observation.food);
       console.log("Inventory:", observation.inventory);
+      console.log("Nearby blocks:", observation.nearbyBlocks);
+      console.log("Nearby entities:", observation.nearbyEntities);
 
       const decision = await askAI(observation);
 
