@@ -153,14 +153,12 @@ Never mine stone without a wooden pickaxe or better.
 Follow this sequence:
 
 PHASE 1 - WOOD:
-- If you have logs, craft oak_planks.
-- Craft a crafting_table using 4 planks.
-- Craft exactly 3 or more oak_planks for a wooden pickaxe, plus 2 planks for sticks.
-- The correct item name for sticks is "stick" (singular), never "sticks".
-- Craft a crafting_table from 4 planks.
-- The bot's craft action automatically places the crafting table on a nearby solid block if one is not already placed.
-- Craft 4 sticks if needed, then craft a wooden_pickaxe.
-- If crafting fails, read the error and inventory, then fix the missing prerequisite. Do not repeat the same failed action.
+- Use the plank type matching your logs (for example spruce_log -> spruce_planks). Never request oak_planks unless you actually have oak logs/planks.
+- Craft 4 matching planks, then craft a crafting_table. The program will immediately place the table in the world.
+- Then craft 2 planks into 4 sticks (item name is "stick", singular).
+- As soon as inventory has at least 3 matching planks and 2 sticks, craft wooden_pickaxe. Do not keep gathering or crafting extra planks once these ingredients are available.
+- The crafting table must be a placed block before crafting wooden_pickaxe. The program will ensure this automatically.
+- If crafting fails, inspect the error and inventory, then choose a different corrective action. Do not repeat the same action.
 
 PHASE 2 - STONE:
 - Only after obtaining a wooden_pickaxe, mine stone.
@@ -814,6 +812,16 @@ async function craftItem(itemName) {
   }
 
   await bot.craft(recipes[0], 1, table);
+
+  // A crafting table is useful only when placed in the world.
+  // Place it immediately instead of leaving it unused in inventory.
+  if (itemName === "crafting_table") {
+    const placedTable = await ensureCraftingTable();
+    console.log(
+      `[CRAFTING] Crafting table placed at ${placedTable.position}`
+    );
+    return "Successfully crafted and placed crafting_table";
+  }
 
   return `Successfully crafted ${itemName}`;
 }
