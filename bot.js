@@ -1,7 +1,7 @@
 import "dotenv/config";
 import mineflayer from "mineflayer";
 import pathfinderPkg from "mineflayer-pathfinder";
-import Groq from "groq-sdk";
+import { GoogleGenAI } from "@google/genai";
 import { Vec3 } from "vec3";
 import minecraftData from "minecraft-data";
 
@@ -19,20 +19,20 @@ const config = {
   version: process.env.MC_VERSION || undefined,
   auth: process.env.MC_AUTH || "offline",
 
-  groqApiKey: process.env.GROQ_API_KEY,
-  model: process.env.GROQ_MODEL || "openai/gpt-oss-20b",
+  geminiApiKey: process.env.GEMINI_API_KEY,
+  model: process.env.GEMINI_MODEL || "gemini-3.5-flash-lite",
 
   maxSteps: Number(process.env.MAX_STEPS || 250),
   stepDelayMs: Number(process.env.STEP_DELAY_MS || 1800)
 };
 
-if (!config.groqApiKey) {
-  console.error("Missing GROQ_API_KEY in .env");
+if (!config.geminiApiKey) {
+  console.error("Missing GEMINI_API_KEY in .env");
   process.exit(1);
 }
 
-const groq = new Groq({
-  apiKey: config.groqApiKey
+const gemini = new GoogleGenAI({
+  apiKey: config.geminiApiKey
 });
 
 // ==========================================
@@ -88,6 +88,8 @@ IMPORTANT STRATEGY:
 SAFETY:
 - Never mine diamond ore using a stone pickaxe.
 - Never intentionally walk into lava.
+- Never mine a placed crafting_table or furnace; they are utility blocks.
+- If a furnace already contains items, recover/collect its contents; never destroy the furnace.
 - Avoid fighting mobs when health is low.
 - Eat when hunger is low.
 - Do not repeat failed actions indefinitely.
@@ -412,6 +414,10 @@ async function mineBlock(name) {
     });
 
     if (target) targetName = target.name;
+  }
+
+  if (name === "furnace" || name === "crafting_table") {
+    throw new Error(`Refusing to mine utility block: ${name}`);
   }
 
   if (!target) {
@@ -1165,62 +1171,49 @@ async function execute(action, args = {}) {
 }
 
 // ==========================================
-// GROQ AI DECISION MAKING
+// GEMINI AI DECISION MAKING
 // ==========================================
 
 
 async function askAI(observation) {
-  const messages = [
-    {
-      role: "system",
-      content: systemPrompt +
-        "\nReturn exactly one valid JSON object. No markdown."
-    },
-    {
-      role: "user",
-      content: JSON.stringify(observation)
+  const prompt = `${systemPrompt}
+
+Return exactly one valid JSON object. No markdown.
+Current observation:
+${JSON.stringify(observation)}
+`;
+
+  const response = await gemini.models.generateContent({
+    model: config.model,
+    contents: prompt,
+    config: {
+      temperature: 0.2,
+      responseMimeType: "application/json"
     }
-  ];
+  });
 
-  let response;
-
-  try {
-    response = await groq.chat.completions.create({
-      model: config.model,
-      temperature: 0.2,
-      response_format: {
-        type: "json_object"
-      },
-      messages
-    });
-  } catch (error) {
-    console.warn("[AI WARNING] JSON response mode unavailable; retrying normally.");
-
-    response = await groq.chat.completions.create({
-      model: config.model,
-      temperature: 0.2,
-      messages
-    });
-  }
-
-  const raw = response.choices[0]?.message?.content;
+  const raw = response.text;
 
   if (!raw) {
-    throw new Error("Groq returned an empty response");
+    throw new Error("Gemini returned an empty response");
   }
 
-  // Extract JSON if the model adds surrounding text.
   const start = raw.indexOf("{");
   const end = raw.lastIndexOf("}");
 
   if (start === -1 || end === -1) {
-    throw new Error(`Invalid AI response: ${raw}`);
+    throw new Error(`Invalid Gemini response: ${raw}`);
   }
 
   const decision = JSON.parse(raw.slice(start, end + 1));
 
-  if (!decision.action || typeof decision.args !== "object") {
-    throw new Error("Invalid action structure from Groq");
+  if (
+    !decision.action ||
+    !decision.args ||
+    typeof decision.args !== "object" ||
+    Array.isArray(decision.args)
+  ) {
+    throw new Error("Invalid action structure from Gemini");
   }
 
   return decision;
