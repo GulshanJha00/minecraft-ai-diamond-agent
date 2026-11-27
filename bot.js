@@ -417,7 +417,7 @@ async function runProgressionStep() {
 
   // 5. Mine 3 stone and craft stone pickaxe.
   if (bestPickaxeTier() < 2 && countItem("cobblestone") < 3) {
-    return mineOne(["stone"], "Mine 3 stone for stone pickaxe", 1);
+    return mineOne(["stone", "cobblestone"], "Mine 3 stone/cobblestone for stone pickaxe", 1);
   }
   if (bestPickaxeTier() < 2) {
     if (countItem("cobblestone") < 3) throw new Error("Stone pickaxe needs 3 cobblestone.");
@@ -504,7 +504,9 @@ bot.once("spawn", async () => {
       if (bot.health <= 0) throw new Error("Bot died; stopping this run.");
       if (!insideZone(bot.entity.position)) throw new Error("Bot is outside the configured zone.");
 
-      log("\n[STEP " + step + "] " + JSON.stringify(getObservation()));
+      const observation = getObservation();
+      log("\n[STEP " + step + "] pos=" + JSON.stringify(observation.position) +
+        " inventory=" + JSON.stringify(observation.inventory));
       const result = await runProgressionStep();
       log("[RESULT] " + result);
 
