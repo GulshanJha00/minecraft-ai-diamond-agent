@@ -170,13 +170,11 @@ PHASE 2 - STONE:
 PHASE 3 - IRON:
 - Find iron ore.
 - Mine it using a stone_pickaxe or better.
-- Obtain fuel.
-- Craft a furnace.
-- Smelt raw iron.
-- Craft an iron_pickaxe.
-- Craft a furnace using 8 cobblestone.
+- Before smelting, check inventory and nearbyBlocks for coal_ore or deepslate_coal_ore.
+- If raw iron is in inventory, coal is not in inventory, and coal ore is nearby, mine coal ore with the stone_pickaxe. Collect at least 1 coal when practical.
+- If no coal ore is nearby, use available planks/logs as backup fuel instead of getting stuck.
+- Craft a furnace using 8 cobblestone if one is not already available.
 - Smelt at least 3 raw iron into iron ingots.
-- Use coal, charcoal, planks, logs, or sticks as fuel.
 - Craft an iron pickaxe using 3 iron ingots and 2 sticks.
 
 NEVER:
@@ -459,6 +457,8 @@ const pickaxeTiers = {
 const requiredTier = {
   stone: 1,
   deepslate: 1,
+  coal_ore: 1,
+  deepslate_coal_ore: 1,
   iron_ore: 2,
   deepslate_iron_ore: 2,
   diamond_ore: 3,
@@ -669,11 +669,53 @@ async function smeltItem(itemName = "raw_iron", count = 1) {
   const furnace = await bot.openFurnace(furnaceBlock);
 
   try {
-    // Don't overwrite existing furnace contents.
-    if (furnace.inputItem || furnace.outputItem) {
-      throw new Error(
-        "Furnace already contains items. Empty it before smelting."
-      );
+    // Mineflayer exposes these as methods, not properties.
+    // Log the real slot contents so empty/non-empty states are unambiguous.
+    const describeSlot = item => item
+      ? { name: item.name, count: item.count }
+      : null;
+
+    let existingInput = furnace.inputItem();
+    let existingFuel = furnace.fuelItem();
+    let existingOutput = furnace.outputItem();
+
+    console.log("[FURNACE DEBUG]", {
+      input: describeSlot(existingInput),
+      fuel: describeSlot(existingFuel),
+      output: describeSlot(existingOutput),
+      fuelProgress: furnace.fuel,
+      smeltProgress: furnace.progress
+    });
+
+    // Safely return existing contents to the bot's inventory before starting
+    // a fresh batch. This avoids overwriting or destroying furnace contents.
+    if (existingOutput) {
+      await furnace.takeOutput();
+      await bot.waitForTicks(2);
+    }
+
+    if (existingInput) {
+      await furnace.takeInput();
+      await bot.waitForTicks(2);
+    }
+
+    if (existingFuel) {
+      await furnace.takeFuel();
+      await bot.waitForTicks(2);
+    }
+
+    existingInput = furnace.inputItem();
+    existingFuel = furnace.fuelItem();
+    existingOutput = furnace.outputItem();
+
+    console.log("[FURNACE AFTER RECOVERY]", {
+      input: describeSlot(existingInput),
+      fuel: describeSlot(existingFuel),
+      output: describeSlot(existingOutput)
+    });
+
+    if (existingInput || existingFuel || existingOutput) {
+      throw new Error("Could not clear furnace slots safely; refusing to overwrite them.");
     }
 
     // Fuel efficiency: number of items one fuel can smelt.
@@ -738,17 +780,19 @@ async function smeltItem(itemName = "raw_iron", count = 1) {
       await bot.waitForTicks(20);
       waitedTicks += 20;
 
-      if (
-        furnace.outputItem &&
-        furnace.outputItem.count >= count
-      ) {
+      const output = furnace.outputItem();
+      if (output && output.name === outputName && output.count >= count) {
         break;
       }
     }
 
+    const finishedOutput = furnace.outputItem();
+    console.log("[FURNACE OUTPUT]", describeSlot(finishedOutput));
+
     if (
-      !furnace.outputItem ||
-      furnace.outputItem.count < count
+      !finishedOutput ||
+      finishedOutput.name !== outputName ||
+      finishedOutput.count < count
     ) {
       throw new Error("Smelting timed out. Check furnace contents.");
     }
