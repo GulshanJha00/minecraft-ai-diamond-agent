@@ -23,7 +23,9 @@ const config = {
   model: process.env.GEMINI_MODEL || "gemini-3.5-flash-lite",
 
   maxSteps: Number(process.env.MAX_STEPS || 250),
-  stepDelayMs: Number(process.env.STEP_DELAY_MS || 1800)
+  stepDelayMs: Number(process.env.STEP_DELAY_MS || 1800),
+  // Horizontal radius around the spawn point. Set MC_ZONE_RADIUS=0 to disable.
+  zoneRadius: Number(process.env.MC_ZONE_RADIUS || 12)
 };
 
 if (!config.geminiApiKey) {
@@ -53,6 +55,14 @@ let mcData;
 let stopped = false;
 let step = 0;
 let lastAction = "Starting up";
+let zoneCenter = null;
+
+function isWithinZone(position, margin = 0) {
+  if (!zoneCenter || config.zoneRadius <= 0) return true;
+  const dx = position.x - zoneCenter.x;
+  const dz = position.z - zoneCenter.z;
+  return Math.hypot(dx, dz) <= Math.max(0, config.zoneRadius - margin);
+}
 
 // ==========================================
 // AI SYSTEM PROMPT
@@ -247,6 +257,7 @@ function getObservation() {
     });
 
     for (const blockPos of found) {
+      if (!isWithinZone(blockPos)) continue;
       const block = bot.blockAt(blockPos);
 
       if (!block) continue;
@@ -398,7 +409,7 @@ async function mineBlock(name) {
 
   if (id !== undefined) {
     target = bot.findBlock({
-      matching: id,
+      matching: block => block.type === id && isWithinZone(block.position),
       maxDistance: 32
     });
   }
@@ -407,7 +418,7 @@ async function mineBlock(name) {
   // the closest available log from any supported tree type.
   if (!target && logNames.includes(name)) {
     target = bot.findBlock({
-      matching: block => logNames.includes(block.name),
+      matching: block => logNames.includes(block.name) && isWithinZone(block.position),
       maxDistance: 32
     });
 
@@ -959,21 +970,37 @@ async function equipItem(itemName) {
 // ==========================================
 
 async function explore(distance = 12) {
-  distance = Math.min(18, Math.max(8, distance));
-
-  const angle = Math.random() * Math.PI * 2;
+  distance = Math.min(18, Math.max(4, distance));
   const p = bot.entity.position;
 
-  const x = Math.floor(p.x + Math.cos(angle) * distance);
-  const z = Math.floor(p.z + Math.sin(angle) * distance);
+  if (zoneCenter && config.zoneRadius > 0) {
+    const dx = p.x - zoneCenter.x;
+    const dz = p.z - zoneCenter.z;
+    const remaining = config.zoneRadius - Math.hypot(dx, dz) - 2;
+    if (remaining < 2) throw new Error("At the edge of the test zone; refusing to explore outside it.");
+    distance = Math.min(distance, remaining);
+  }
 
-  bot.pathfinder.setGoal(
-    new GoalNear(x, Math.floor(p.y), z, 2)
-  );
+  const angle = Math.random() * Math.PI * 2;
+  let x = Math.floor(p.x + Math.cos(angle) * distance);
+  let z = Math.floor(p.z + Math.sin(angle) * distance);
 
+  if (zoneCenter && config.zoneRadius > 0) {
+    const dx = x - zoneCenter.x;
+    const dz = z - zoneCenter.z;
+    const d = Math.hypot(dx, dz);
+    const maxDistance = Math.max(1, config.zoneRadius - 2);
+    if (d > maxDistance) {
+      const scale = maxDistance / d;
+      x = Math.floor(zoneCenter.x + dx * scale);
+      z = Math.floor(zoneCenter.z + dz * scale);
+    }
+  }
+
+  if (!isWithinZone({ x, z }, 1)) throw new Error("Exploration destination is outside the test zone.");
+  bot.pathfinder.setGoal(new GoalNear(x, Math.floor(p.y), z, 2));
   await waitForGoal(30000);
-
-  return `Explored toward ${x}, ${Math.floor(p.y)}, ${z}`;
+  return `Explored within test zone toward ${x}, ${Math.floor(p.y)}, ${z}`;
 }
 
 // ==========================================
@@ -1405,6 +1432,8 @@ function progressionOverride(observation) {
 
 bot.once("spawn", async () => {
   mcData = minecraftData(bot.version);
+  zoneCenter = bot.entity.position.clone();
+  console.log(`[ZONE] Center: ${posJson(zoneCenter)} | Radius: ${config.zoneRadius > 0 ? `${config.zoneRadius} blocks` : "unlimited"}`);
 
   const movements = new Movements(bot, mcData);
 
