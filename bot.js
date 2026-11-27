@@ -19,8 +19,8 @@ const config = {
   maxSteps: Number(process.env.MAX_STEPS || 250),
   delay: Number(process.env.STEP_DELAY_MS || 1200),
   zoneRadius: Number(process.env.MC_ZONE_RADIUS || 20),
-  zoneX: process.env.MC_ZONE_CENTER_X === undefined ? null : Number(process.env.MC_ZONE_CENTER_X),
-  zoneZ: process.env.MC_ZONE_CENTER_Z === undefined ? null : Number(process.env.MC_ZONE_CENTER_Z)
+  zoneX: process.env.MC_ZONE_CENTER_X?.trim() ? Number(process.env.MC_ZONE_CENTER_X) : null,
+  zoneZ: process.env.MC_ZONE_CENTER_Z?.trim() ? Number(process.env.MC_ZONE_CENTER_Z) : null
 };
 
 if (!config.apiKey) {
