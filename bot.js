@@ -432,66 +432,71 @@ async function runProgressionStep() {
     return "Crafted stone pickaxe.";
   }
 
-  // 6. Collect 8 cobblestone only until the furnace has been crafted.
-  // Crafting consumes the cobblestone, so do not start collecting it again
-  // while the furnace item is waiting to be placed.
-  const furnaceNearbyNow = nearby.some(block => block.name === "furnace");
-  if (countItem("cobblestone") < 8 &&
-      countItem("furnace") === 0 &&
-      !furnaceNearbyNow) {
-    return mineOne(["stone", "cobblestone"], "Collect cobblestone for furnace", 2);
-  }
-
-  // 7. Collect coal.
-  if (countItem("coal") + countItem("charcoal") < 1) {
-    return mineOne(["coal_ore", "deepslate_coal_ore"], "Collect coal for furnace", 2);
-  }
-
-  // 8. Collect 3 raw iron.
-  if (countItem("raw_iron") < 3) {
-    return mineOne(["iron_ore", "deepslate_iron_ore"], "Collect 3 raw iron", 2);
-  }
-
-  // 9. Craft and place furnace using 8 cobblestone.
-  const furnaceNearby = nearby.some(block => block.name === "furnace");
-  if (!furnaceNearby && countItem("furnace") === 0) {
-    if (countItem("cobblestone") < 8) throw new Error("Furnace needs 8 cobblestone.");
-    await craft("furnace", true);
-    return "Crafted furnace.";
-  }
-  if (!furnaceNearby) {
-    await findOrPlaceUtilityBlock("furnace");
-    return "Placed furnace.";
-  }
-
-  // 10. Smelt 3 raw iron into 3 ingots.
-  if (countItem("iron_ingot") < 3) {
-    await smeltThreeIron();
-    return "Smelted 3 iron ingots.";
-  }
-
-  // 11. Craft enough sticks for the iron pickaxe.
-  // Wooden pickaxe consumes 2 sticks and stone pickaxe consumes the other 2.
-  if (countItem("iron_ingot") >= 3 &&
-      countItem("iron_pickaxe") === 0 &&
-      countItem("stick") < 2) {
-    if (countItem("oak_planks") < 2) {
-      throw new Error("Need 2 oak planks to craft sticks for iron pickaxe.");
-    }
-    await craft("stick", true);
-    return "Crafted replacement sticks for iron pickaxe.";
-  }
-
-  // 12. Craft iron pickaxe.
+  // Once the iron pickaxe exists, never revisit coal, iron, furnace,
+  // or smelting stages. Those resources are intentionally consumed.
   if (countItem("iron_pickaxe") === 0) {
-    if (countItem("iron_ingot") < 3) throw new Error("Iron pickaxe needs 3 ingots.");
-    if (countItem("stick") < 2) throw new Error("Iron pickaxe needs 2 sticks.");
-    await craft("iron_pickaxe", true);
-    return "Crafted iron pickaxe.";
+    // 6. Collect 8 cobblestone for the furnace.
+    const furnaceNearbyNow = nearby.some(block => block.name === "furnace");
+    if (countItem("cobblestone") < 8 &&
+        countItem("furnace") === 0 &&
+        !furnaceNearbyNow) {
+      return mineOne(["stone", "cobblestone"], "Collect cobblestone for furnace", 2);
+    }
+
+    // 7. Collect coal only before the furnace has been used.
+    if (countItem("iron_ingot") < 3 &&
+        countItem("coal") + countItem("charcoal") < 1 &&
+        countItem("raw_iron") === 0) {
+      return mineOne(["coal_ore", "deepslate_coal_ore"], "Collect coal for furnace", 2);
+    }
+
+    // 8. Collect raw iron only until we have enough for one smelting batch.
+    if (countItem("iron_ingot") < 3 && countItem("raw_iron") < 3) {
+      return mineOne(["iron_ore", "deepslate_iron_ore"], "Collect 3 raw iron", 2);
+    }
+
+    // 9. Craft and place the furnace.
+    const furnaceNearby = nearby.some(block => block.name === "furnace");
+    if (!furnaceNearby && countItem("furnace") === 0) {
+      if (countItem("cobblestone") < 8) throw new Error("Furnace needs 8 cobblestone.");
+      await craft("furnace", true);
+      return "Crafted furnace.";
+    }
+    if (!furnaceNearby) {
+      await findOrPlaceUtilityBlock("furnace");
+      return "Placed furnace.";
+    }
+
+    // 10. Smelt only if we do not already have the ingots or pickaxe.
+    if (countItem("iron_ingot") < 3 && countItem("iron_pickaxe") === 0) {
+      await smeltThreeIron();
+      return "Smelted 3 iron ingots.";
+    }
+
+    // 11. Craft replacement sticks for the iron pickaxe.
+    if (countItem("iron_ingot") >= 3 && countItem("stick") < 2) {
+      if (countItem("oak_planks") < 2) {
+        throw new Error("Need 2 oak planks to craft sticks for iron pickaxe.");
+      }
+      await craft("stick", true);
+      return "Crafted replacement sticks for iron pickaxe.";
+    }
+
+    // 12. Craft iron pickaxe.
+    if (countItem("iron_pickaxe") === 0) {
+      if (countItem("iron_ingot") < 3) throw new Error("Iron pickaxe needs 3 ingots.");
+      if (countItem("stick") < 2) throw new Error("Iron pickaxe needs 2 sticks.");
+      await craft("iron_pickaxe", true);
+      return "Crafted iron pickaxe.";
+    }
   }
 
-  // 12. Mine diamond.
+  // 13. Mine diamond. This stage is reached immediately once the iron
+  // pickaxe is crafted, without revisiting consumed smelting ingredients.
   if (countItem("diamond") < 1) {
+    if (countItem("iron_pickaxe") === 0) {
+      throw new Error("Cannot mine diamond without an iron pickaxe.");
+    }
     return mineOne(["diamond_ore", "deepslate_diamond_ore"], "Find diamond", 3);
   }
 
