@@ -1313,7 +1313,30 @@ bot.once("spawn", async () => {
         nearbyHostiles: hostileSummary
       })}`);
 
-      const decision = await askAI(observation);
+      // Deterministic resource priority: collect nearby coal before smelting
+      // when raw iron is ready and the bot has no coal/charcoal.
+      const hasRawIron = observation.inventory.some(item =>
+        item.name === "raw_iron" && item.count > 0
+      );
+      const hasCoalFuel = observation.inventory.some(item =>
+        ["coal", "charcoal"].includes(item.name) && item.count > 0
+      );
+      const nearbyCoalOre = observation.nearbyBlocks
+        .filter(block => ["coal_ore", "deepslate_coal_ore"].includes(block.name))
+        .sort((a, b) => a.distance - b.distance)[0];
+
+      let decision;
+
+      if (hasRawIron && !hasCoalFuel && nearbyCoalOre) {
+        decision = {
+          action: "mine",
+          args: { block: nearbyCoalOre.name },
+          reason: "Collect nearby coal before smelting the raw iron."
+        };
+        console.log("[RESOURCE PRIORITY] Nearby coal detected; mining it before smelting.");
+      } else {
+        decision = await askAI(observation);
+      }
 
       console.log(`[AI] ${decision.action} ${JSON.stringify(decision.args)} | ${decision.reason || "No reason provided"}`);
 
