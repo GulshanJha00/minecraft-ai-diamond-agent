@@ -18,7 +18,7 @@ const config = {
   model: process.env.GEMINI_MODEL || "gemini-3.5-flash-lite",
   maxSteps: Number(process.env.MAX_STEPS || 250),
   delay: Number(process.env.STEP_DELAY_MS || 1200),
-  zoneRadius: Number(process.env.MC_ZONE_RADIUS || 20),
+  zoneRadius: 0, // 0 disables the old artificial test-zone boundary
   zoneX: process.env.MC_ZONE_CENTER_X?.trim() ? Number(process.env.MC_ZONE_CENTER_X) : -7,
   zoneZ: process.env.MC_ZONE_CENTER_Z?.trim() ? Number(process.env.MC_ZONE_CENTER_Z) : -10
 };
@@ -78,7 +78,7 @@ function key(position) {
 
 function getNearbyBlocks() {
   const names = [
-    "oak_log", "stone", "coal_ore", "deepslate_coal_ore",
+    "oak_log", "stone", "cobblestone", "coal_ore", "deepslate_coal_ore",
     "iron_ore", "deepslate_iron_ore", "diamond_ore",
     "deepslate_diamond_ore", "crafting_table", "furnace"
   ];
@@ -377,14 +377,14 @@ async function runProgressionStep() {
   const nearby = getNearbyBlocks();
 
   // 1. Collect 3 oak logs = 12 planks.
-  if (countItem("oak_log") + Math.floor(countItem("oak_planks") / 4) < 3) {
+  if (bestPickaxeTier() < 1 && countItem("oak_log") + Math.floor(countItem("oak_planks") / 4) < 3) {
     if (countItem("oak_log") > 0) {
       await craft("oak_planks");
       return "Turned one oak log into 4 planks.";
     }
     return mineOne(["oak_log"], "Collect oak logs", 0);
   }
-  if (countItem("oak_log") > 0 && countItem("oak_planks") < 9) {
+  if (bestPickaxeTier() < 1 && countItem("oak_log") > 0 && countItem("oak_planks") < 9) {
     await craft("oak_planks");
     return "Turned one oak log into 4 planks.";
   }
@@ -402,7 +402,7 @@ async function runProgressionStep() {
   }
 
   // 3. Craft four sticks. Wooden pickaxe uses 2; keep 2 for iron pickaxe.
-  if (countItem("stick") < 4) {
+  if (bestPickaxeTier() < 1 && countItem("stick") < 4) {
     if (countItem("oak_planks") < 2) throw new Error("Need 2 planks for sticks.");
     await craft("stick");
     return "Crafted 4 sticks.";
@@ -427,7 +427,7 @@ async function runProgressionStep() {
 
   // 6. Collect 8 additional cobblestone for furnace.
   if (countItem("cobblestone") < 8) {
-    return mineOne(["stone"], "Collect cobblestone for furnace", 2);
+    return mineOne(["stone", "cobblestone"], "Collect cobblestone for furnace", 2);
   }
 
   // 7. Collect coal.
