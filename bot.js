@@ -361,9 +361,16 @@ async function smeltThreeIron() {
     }
 
     await furnace.takeOutput();
-    await bot.waitForTicks(4);
+
+    // Furnace output and player inventory updates can arrive on separate ticks.
+    // Wait for the server inventory to reflect all collected ingots.
+    const collectStart = Date.now();
+    while (countItem("iron_ingot") < 3 && Date.now() - collectStart < 10000) {
+      await bot.waitForTicks(5);
+    }
     if (countItem("iron_ingot") < 3) {
-      throw new Error("Collected fewer than 3 iron ingots.");
+      throw new Error("Furnace output was taken, but inventory still has only " +
+        countItem("iron_ingot") + " iron ingots.");
     }
     log("[SMELT] Collected 3 iron ingots.");
   } finally {
@@ -425,8 +432,13 @@ async function runProgressionStep() {
     return "Crafted stone pickaxe.";
   }
 
-  // 6. Collect 8 additional cobblestone for furnace.
-  if (countItem("cobblestone") < 8) {
+  // 6. Collect 8 cobblestone only until the furnace has been crafted.
+  // Crafting consumes the cobblestone, so do not start collecting it again
+  // while the furnace item is waiting to be placed.
+  const furnaceNearbyNow = nearby.some(block => block.name === "furnace");
+  if (countItem("cobblestone") < 8 &&
+      countItem("furnace") === 0 &&
+      !furnaceNearbyNow) {
     return mineOne(["stone", "cobblestone"], "Collect cobblestone for furnace", 2);
   }
 
@@ -458,7 +470,19 @@ async function runProgressionStep() {
     return "Smelted 3 iron ingots.";
   }
 
-  // 11. Craft iron pickaxe.
+  // 11. Craft enough sticks for the iron pickaxe.
+  // Wooden pickaxe consumes 2 sticks and stone pickaxe consumes the other 2.
+  if (countItem("iron_ingot") >= 3 &&
+      countItem("iron_pickaxe") === 0 &&
+      countItem("stick") < 2) {
+    if (countItem("oak_planks") < 2) {
+      throw new Error("Need 2 oak planks to craft sticks for iron pickaxe.");
+    }
+    await craft("stick", true);
+    return "Crafted replacement sticks for iron pickaxe.";
+  }
+
+  // 12. Craft iron pickaxe.
   if (countItem("iron_pickaxe") === 0) {
     if (countItem("iron_ingot") < 3) throw new Error("Iron pickaxe needs 3 ingots.");
     if (countItem("stick") < 2) throw new Error("Iron pickaxe needs 2 sticks.");
