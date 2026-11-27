@@ -19,16 +19,12 @@ const config = {
   maxSteps: Number(process.env.MAX_STEPS || 250),
   delay: Number(process.env.STEP_DELAY_MS || 1200),
   zoneRadius: Number(process.env.MC_ZONE_RADIUS || 20),
-  zoneX: process.env.MC_ZONE_CENTER_X?.trim() ? Number(process.env.MC_ZONE_CENTER_X) : null,
-  zoneZ: process.env.MC_ZONE_CENTER_Z?.trim() ? Number(process.env.MC_ZONE_CENTER_Z) : null
+  zoneX: process.env.MC_ZONE_CENTER_X?.trim() ? Number(process.env.MC_ZONE_CENTER_X) : -7,
+  zoneZ: process.env.MC_ZONE_CENTER_Z?.trim() ? Number(process.env.MC_ZONE_CENTER_Z) : -10
 };
 
 if (!config.apiKey) {
   console.error("[ERROR] Add GEMINI_API_KEY to .env");
-  process.exit(1);
-}
-if ((config.zoneX === null) !== (config.zoneZ === null)) {
-  console.error("[ERROR] Set both MC_ZONE_CENTER_X and MC_ZONE_CENTER_Z, or leave both empty.");
   process.exit(1);
 }
 
@@ -484,9 +480,7 @@ async function runProgressionStep() {
 bot.once("spawn", async () => {
   mcData = minecraftData(bot.version);
 
-  zoneCenter = config.zoneX !== null
-    ? { x: config.zoneX, z: config.zoneZ }
-    : { x: Math.floor(bot.entity.position.x), z: Math.floor(bot.entity.position.z) };
+  zoneCenter = { x: config.zoneX, z: config.zoneZ };
 
   const movements = new Movements(bot, mcData);
   movements.canDig = true;
