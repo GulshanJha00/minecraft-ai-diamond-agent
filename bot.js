@@ -762,13 +762,17 @@ async function smeltItem(itemName = "raw_iron", count = 1) {
     }
 
     // Add fuel and raw iron.
+    // Mineflayer signature: (itemType, metadata, count).
+    // Passing count as metadata makes it search for the wrong item variant.
     await furnace.putFuel(
       selectedFuel.item.type,
+      null,
       selectedFuel.count
     );
 
     await furnace.putInput(
       inputItem.id,
+      null,
       count
     );
 
@@ -1265,6 +1269,137 @@ ${JSON.stringify(observation)}
 
 
 // ==========================================
+// DETERMINISTIC PREREQUISITE PLANNER
+// ==========================================
+
+function inventoryCount(observation, name) {
+  return observation.inventory
+    .filter(item => item.name === name)
+    .reduce((sum, item) => sum + item.count, 0);
+}
+
+function progressionOverride(observation) {
+  const count = name => inventoryCount(observation, name);
+  const blocks = observation.nearbyBlocks;
+  const hasBlock = name => blocks.some(block => block.name === name);
+  const woodTypes = [
+    ["oak_log", "oak_planks"],
+    ["birch_log", "birch_planks"],
+    ["spruce_log", "spruce_planks"],
+    ["jungle_log", "jungle_planks"],
+    ["acacia_log", "acacia_planks"],
+    ["dark_oak_log", "dark_oak_planks"]
+  ];
+  const wood = woodTypes.find(([log, planks]) =>
+    count(log) > 0 || count(planks) > 0
+  );
+
+  const hasWoodenPickaxe = [
+    "wooden_pickaxe", "stone_pickaxe", "iron_pickaxe",
+    "diamond_pickaxe", "netherite_pickaxe"
+  ].some(name => count(name) > 0);
+
+  const hasStonePickaxe = [
+    "stone_pickaxe", "iron_pickaxe", "diamond_pickaxe",
+    "netherite_pickaxe"
+  ].some(name => count(name) > 0);
+
+  // WOOD: prevent pickaxe/table attempts before ingredients exist.
+  if (!hasWoodenPickaxe) {
+    if (!wood) return null;
+    const [log, planks] = wood;
+    const plankCount = count(planks);
+    const stickCount = count("stick");
+    const tableAvailable =
+      hasBlock("crafting_table") || count("crafting_table") > 0;
+
+    if (!tableAvailable) {
+      if (plankCount >= 4) {
+        return { action: "craft", args: { item: "crafting_table" }, reason: "Create the required crafting table." };
+      }
+      if (count(log) > 0) {
+        return { action: "craft", args: { item: planks }, reason: "Convert logs into planks before crafting the table." };
+      }
+      return null;
+    }
+
+    if (plankCount < 3 && count(log) > 0) {
+      return { action: "craft", args: { item: planks }, reason: "Get enough matching planks for sticks and a wooden pickaxe." };
+    }
+    if (stickCount < 2 && plankCount >= 2) {
+      return { action: "craft", args: { item: "stick" }, reason: "Craft the sticks required for a wooden pickaxe." };
+    }
+    if (plankCount >= 3 && stickCount >= 2) {
+      return { action: "craft", args: { item: "wooden_pickaxe" }, reason: "All wooden pickaxe ingredients are available." };
+    }
+    return null;
+  }
+
+  // STONE: a stone pickaxe requires 3 cobblestone and 2 sticks.
+  if (!hasStonePickaxe) {
+    if (count("cobblestone") >= 3 && count("stick") >= 2) {
+      return { action: "craft", args: { item: "stone_pickaxe" }, reason: "All stone pickaxe ingredients are available." };
+    }
+    if (count("stick") < 2 && count("oak_planks") >= 2) {
+      return { action: "craft", args: { item: "stick" }, reason: "Restore the sticks needed for a stone pickaxe." };
+    }
+    return null;
+  }
+
+  // IRON: never request a three-item smelt when fewer than three are held.
+  const rawIron = count("raw_iron");
+  const ingots = count("iron_ingot");
+  const ironOre = blocks
+    .filter(block => ["iron_ore", "deepslate_iron_ore"].includes(block.name))
+    .sort((a, b) => a.distance - b.distance)[0];
+
+  if (rawIron > 0 && rawIron < 3) {
+    if (ironOre) {
+      return { action: "mine", args: { block: ironOre.name }, reason: "Collect enough raw iron before smelting a three-ingot batch." };
+    }
+    return { action: "explore", args: { distance: 12 }, reason: "Find more iron ore; current raw iron is below the required batch." };
+  }
+
+  if (rawIron >= 3 && ingots < 3) {
+    const coalFuel = count("coal") + count("charcoal");
+    const backupFuel = [
+      "oak_planks", "birch_planks", "spruce_planks", "jungle_planks",
+      "acacia_planks", "dark_oak_planks", "oak_log", "birch_log",
+      "spruce_log", "jungle_log", "acacia_log", "dark_oak_log"
+    ].some(name => count(name) >= 2);
+    const coalOre = blocks
+      .filter(block => ["coal_ore", "deepslate_coal_ore"].includes(block.name))
+      .sort((a, b) => a.distance - b.distance)[0];
+
+    if (coalFuel === 0 && coalOre) {
+      return { action: "mine", args: { block: coalOre.name }, reason: "Collect coal before smelting iron." };
+    }
+    if (coalFuel > 0 || backupFuel) {
+      return { action: "smelt", args: { item: "raw_iron", count: 3 }, reason: "Smelt the three raw iron currently in inventory." };
+    }
+  }
+
+  // Iron pickaxe requires 3 ingots and 2 sticks.
+  if (ingots >= 3 && count("stick") < 2) {
+    const plankEntry = woodTypes.find(([, planks]) => count(planks) >= 2);
+    if (plankEntry) {
+      return { action: "craft", args: { item: "stick" }, reason: "Craft sticks for the iron pickaxe." };
+    }
+    const logEntry = woodTypes.find(([log]) => count(log) > 0);
+    if (logEntry) {
+      return { action: "craft", args: { item: logEntry[1] }, reason: "Make planks before crafting sticks for the iron pickaxe." };
+    }
+  }
+
+  if (ingots >= 3 && count("stick") >= 2 && count("iron_pickaxe") === 0) {
+    return { action: "craft", args: { item: "iron_pickaxe" }, reason: "All iron pickaxe ingredients are available." };
+  }
+
+  return null;
+}
+
+
+// ==========================================
 // MAIN AGENT LOOP
 // ==========================================
 
@@ -1313,27 +1448,11 @@ bot.once("spawn", async () => {
         nearbyHostiles: hostileSummary
       })}`);
 
-      // Deterministic resource priority: collect nearby coal before smelting
-      // when raw iron is ready and the bot has no coal/charcoal.
-      const hasRawIron = observation.inventory.some(item =>
-        item.name === "raw_iron" && item.count > 0
-      );
-      const hasCoalFuel = observation.inventory.some(item =>
-        ["coal", "charcoal"].includes(item.name) && item.count > 0
-      );
-      const nearbyCoalOre = observation.nearbyBlocks
-        .filter(block => ["coal_ore", "deepslate_coal_ore"].includes(block.name))
-        .sort((a, b) => a.distance - b.distance)[0];
+      // Deterministic prerequisite planning prevents repeated impossible AI actions.
+      let decision = progressionOverride(observation);
 
-      let decision;
-
-      if (hasRawIron && !hasCoalFuel && nearbyCoalOre) {
-        decision = {
-          action: "mine",
-          args: { block: nearbyCoalOre.name },
-          reason: "Collect nearby coal before smelting the raw iron."
-        };
-        console.log("[RESOURCE PRIORITY] Nearby coal detected; mining it before smelting.");
+      if (decision) {
+        console.log("[PROGRESSION PRIORITY] Executing prerequisite:", decision.action, decision.args);
       } else {
         decision = await askAI(observation);
       }
